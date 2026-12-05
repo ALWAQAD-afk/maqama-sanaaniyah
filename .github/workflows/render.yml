@@ -1,0 +1,109 @@
+name: Render Maqama (24fps)
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Project folder under projects/"
+        default: "sanaaniyah"
+        required: true
+      mode:
+        description: "timing_only = extract words.json | render_all = parallel render + merge"
+        type: choice
+        options:
+          - timing_only
+          - render_all
+        default: timing_only
+
+permissions:
+  contents: write
+
+jobs:
+  extract_timing:
+    if: github.event.inputs.mode == 'timing_only'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install ffmpeg & faster-whisper
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install faster-whisper
+      - name: Run Arabic word alignment
+        env:
+          WHISPER_MODEL: medium
+          WHISPER_LANG: ar
+        run: |
+          P="projects/${{ github.event.inputs.project }}"
+          python3 tools/timing.py "$P/audio.mp3" "$P/script.txt" --out "$P/work"
+          python3 tools/captions.py "$P/work/words.json" "$P/captions.ass"
+      - name: Commit words.json & captions.ass
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "projects/${{ github.event.inputs.project }}/work/" "projects/${{ github.event.inputs.project }}/captions.ass"
+          git commit -m "chore: extract Arabic timing & captions" || echo "No changes"
+          git push
+
+  render_shards:
+    if: github.event.inputs.mode == 'render_all'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Playwright & ffmpeg
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          npm install --prefix tools playwright@1.49.1
+          npx --prefix tools playwright install chromium --with-deps
+      - name: Render shard frames -> part_${{ matrix.shard }}.mp4
+        run: |
+          P="projects/${{ github.event.inputs.project }}"
+          TOTAL=$(node -e "import('./$P/web/story.js').then(m => console.log(m.TOTAL))")
+          SHARDS=10
+          PER=$(( (TOTAL + SHARDS - 1) / SHARDS ))
+          START=$(( ${{ matrix.shard }} * PER ))
+          END=$(( START + PER - 1 ))
+          if [ "$END" -ge "$TOTAL" ]; then END=$(( TOTAL - 1 )); fi
+          if [ "$START" -le "$END" ]; then
+            WEB="$P/web" NODE_PATH="tools/node_modules" node tools/render.mjs "frames_${{ matrix.shard }}" "$START-$END"
+            ffmpeg -y -framerate 24 -start_number "$START" -i "frames_${{ matrix.shard }}/f%04d.jpg" \
+              -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p "part_${{ matrix.shard }}.mp4"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.shard }}
+          path: part_${{ matrix.shard }}.mp4
+          if-no-files-found: ignore
+
+  merge_and_release:
+    needs: render_shards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          merge-multiple: true
+      - name: Concatenate shards, add glow, captions & audio
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          P="projects/${{ github.event.inputs.project }}"
+          ls -1 parts/part_*.mp4 | sort -V | sed "s|^|file '|;s|$|'|" > concat.txt
+          ffmpeg -y -f concat -safe 0 -i concat.txt -c copy raw_video.mp4
+          ffmpeg -y -i raw_video.mp4 -i "$P/audio.mp3" \
+            -filter_complex "[0:v]format=gbrp,split[a][b];[b]curves=all='0/0 0.5/0 1/1',gblur=sigma=20[g];[a][g]blend=all_mode=screen:all_opacity=0.4,format=yuv420p,ass=$P/captions.ass:fontsdir=tools/fonts[v];[1:a]loudnorm=I=-14:TP=-2:LRA=11[aout]" \
+            -map "[v]" -map "[aout]" -c:v libx264 -preset medium -crf 18 -c:a aac -b:a 192k -shortest -movflags +faststart "${{ github.event.inputs.project }}_final.mp4"
+      - name: Upload to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "render-${{ github.run_number }}"
+          files: "${{ github.event.inputs.project }}_final.mp4"
