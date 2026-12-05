@@ -22,7 +22,10 @@ for idx, sh in enumerate(sb["shots"]):
         "id": sh.get("id", f"s{idx:03d}"),
         "a": a, "b": max(a, b),
         "light": sh.get("light", "day"),
+        "set": sh.get("set", "market"),
         "cam": sh.get("cam", {"pos0": [0, 1.6, 4.0], "pos1": [0.3, 1.6, 3.6], "look0": [0, 1.4, 0], "look1": [0, 1.45, 0], "fov": 38, "roll": 1.2}),
+        "dof": sh.get("dof", {}),
+        "world": sh.get("world", {}),
         "actors": sh.get("actors", []),
         "fx": sh.get("fx", [])
     })
@@ -44,7 +47,10 @@ const blinkAt = (f, seed = 1) => ((f + seed * 17) % 85) < 3 ? 1 : 0;
 export const LIGHTS = {{
   day: {{ az: 140, el: 46, sky: '#c4d6f2', ground: '#8a8262', hemi: 1.15, sun: '#fff1dc', sunI: 2.5, fog: '#cadcf0', fogNear: 70, fogFar: 900, skyTop: '#3f80d4', skyHor: '#c3daf2', sat: 1.1, vig: 0.18, shadowExt: 18 }},
   golden: {{ az: 18, el: 14, sky: '#b59ed1', ground: '#7a5948', hemi: 1.05, sun: '#ffc078', sunI: 2.8, fog: '#f0c49c', fogNear: 60, fogFar: 760, skyTop: '#6b6da8', skyHor: '#ffc98a', sat: 1.12, vig: 0.22, shadowExt: 18 }},
-  cave: {{ az: 100, el: 30, sky: '#364b78', ground: '#5e4b3c', hemi: 0.95, sun: '#ffcf87', sunI: 2.2, fog: '#485b85', fogNear: 35, fogFar: 400, skyTop: '#23345c', skyHor: '#566d9e', sat: 1.05, vig: 0.25, shadowExt: 15 }}
+  cave: {{ az: 100, el: 30, sky: '#364b78', ground: '#5e4b3c', hemi: 0.95, sun: '#ffcf87', sunI: 2.2, fog: '#485b85', fogNear: 35, fogFar: 400, skyTop: '#23345c', skyHor: '#566d9e', sat: 1.05, vig: 0.25, shadowExt: 15 }},
+  sanaa: {{ az: 132, el: 54, sky: '#cfe2f3', ground: '#9a7b55', hemi: 1.22, sun: '#fff3dc', sunI: 2.75, fog: '#d8c8a8', fogNear: 55, fogFar: 620, skyTop: '#2f76c9', skyHor: '#e9d8b8', sat: 1.16, vig: 0.17, shadowExt: 20 }},
+  majlis: {{ az: 155, el: 38, sky: '#d6e4ef', ground: '#8e7658', hemi: 1.16, sun: '#ffe9c8', sunI: 2.55, fog: '#e0d2b8', fogNear: 45, fogFar: 520, skyTop: '#3b7fbd', skyHor: '#f0dfc2', sat: 1.18, vig: 0.18, shadowExt: 17 }},
+  cavefire: {{ az: 95, el: 22, sky: '#2f405f', ground: '#4c3629', hemi: 0.72, sun: '#ffb36b', sunI: 1.55, fog: '#3a2b28', fogNear: 12, fogFar: 160, skyTop: '#182746', skyHor: '#6e5140', sat: 1.14, vig: 0.3, shadowExt: 10 }}
 }};
 export const lightFor = (S) => ({{ ...(LIGHTS[S.light] || LIGHTS.day) }});
 
@@ -79,6 +85,19 @@ export const actorsAt = (f, T) => {{
     }};
     return {{ key: a.id || ('actor_' + i), draw: (p) => {{ const g = p.g || p; g.save(); g.translate(a.cardX ?? 300, a.cardY ?? 975); const k = a.cardScale ?? 1.35; g.scale(k, k); T.rick(g, a.outfit || {{}}, opts); g.restore(); }}, x: a.pos[0], y: a.pos[1] ?? DECK, z: a.pos[2], s: a.scale ?? 1, flip: (a.facing ?? 1) < 0, order: a.order ?? 2, blob: true, shadow: true }};
   }});
+}};
+
+export const worldAt = (f) => {{
+  const S = shotAt(f);
+  return {{ set: S.set || 'market', ...(S.world || {{}}) }};
+}};
+
+export const dofAt = (f) => {{
+  const S = shotAt(f), d = S.dof || {{}};
+  const c = S.cam || {{}};
+  const p = c.pos0 || [0, 1.6, 4.0], l = c.look0 || [0, 1.4, 0];
+  const dist = Math.hypot(p[0] - l[0], p[1] - l[1], p[2] - l[2]);
+  return {{ focus: d.focus ?? q(dist, 2), cinf: d.cinf ?? 0.55, near: d.near ?? 1 }};
 }};
 
 export const fxAt = (f, T) => [];
